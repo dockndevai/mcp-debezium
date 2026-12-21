@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PolicyError, SecurityPolicy, type SecurityConfig } from "../src/security.js";
-import { redactConfig, redactDeep } from "../src/redact.js";
+import { redactConfig, redactDeep, redactValidationResult } from "../src/redact.js";
 
 function makePolicy(overrides: Partial<SecurityConfig> = {}): SecurityPolicy {
   return new SecurityPolicy({
@@ -82,6 +82,49 @@ describe("config redaction", () => {
     const out = redactDeep(info) as any;
     expect(out.config["database.password"]).toBe("***REDACTED***");
     expect(out.config["table.include.list"]).toBe("public.t");
+  });
+});
+
+describe("validate_connector_config gating", () => {
+  it("is a read: allowed in read-only mode with no connector yet", () => {
+    const p = makePolicy();
+    expect(() => p.guard({ tool: "validate_connector_config", capability: "read" })).not.toThrow();
+  });
+  it("still honors the connector allowlist when an intended name is given", () => {
+    const p = makePolicy({ connectorAllowlist: ["pg-orders"] });
+    expect(() =>
+      p.guard({ tool: "validate_connector_config", capability: "read", connector: "mysql-x" }),
+    ).toThrow(PolicyError);
+    expect(() =>
+      p.guard({ tool: "validate_connector_config", capability: "read", connector: "pg-orders" }),
+    ).not.toThrow();
+  });
+  it("never flags dryRun (validation itself never writes)", () => {
+    const p = makePolicy({ dryRun: true });
+    expect(p.guard({ tool: "validate_connector_config", capability: "read" }).dryRun).toBe(false);
+  });
+});
+
+describe("validate result redaction", () => {
+  it("masks the echoed value of a secret-shaped field, keeps others", () => {
+    const result = {
+      name: "io.debezium.connector.postgresql.PostgresConnector",
+      error_count: 0,
+      configs: [
+        { definition: { name: "database.hostname" }, value: { name: "database.hostname", value: "db1", errors: [] } },
+        { definition: { name: "database.password" }, value: { name: "database.password", value: "hunter2", recommended_values: ["hunter2"], errors: [] } },
+      ],
+    };
+    const out = redactValidationResult(result) as any;
+    expect(out.configs[0].value.value).toBe("db1");
+    expect(out.configs[1].value.value).toBe("***REDACTED***");
+    expect(out.configs[1].value.recommended_values).toEqual([]);
+    expect(out.error_count).toBe(0);
+  });
+
+  it("leaves a response with no configs array untouched", () => {
+    const result = { message: "Unknown connector plugin" };
+    expect(redactValidationResult(result)).toEqual(result);
   });
 });
 

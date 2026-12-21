@@ -82,6 +82,19 @@ export class ConnectClient {
     return this.request<Record<string, unknown>>("POST", "/connectors", { name, config });
   }
 
+  /**
+   * Dry-run validate a candidate config against the named connector plugin's own validators (required
+   * fields, types, and connector-specific custom checks) without creating, persisting, or starting
+   * anything. `connectorClass` is the plugin's fully-qualified class name, normally `config["connector.class"]`.
+   */
+  validateConnectorConfig(connectorClass: string, config: Record<string, unknown>) {
+    return this.request<Record<string, unknown>>(
+      "PUT",
+      `/connector-plugins/${encodeURIComponent(connectorClass)}/config/validate`,
+      config,
+    );
+  }
+
   updateConnectorConfig(name: string, config: Record<string, unknown>) {
     return this.request<Record<string, unknown>>(
       "PUT",
