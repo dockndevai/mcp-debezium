@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { redactConfig, redactDeep } from "../redact.js";
+import { redactConfig, redactDeep, redactValidationResult } from "../redact.js";
 import type { ToolDef } from "./types.js";
 import { jsonResult } from "./types.js";
 
@@ -99,6 +99,43 @@ export const readTools: ToolDef[] = [
       const name = args.name as string;
       policy.guard({ tool: "get_connector_topics", capability: "read", connector: name });
       return jsonResult((await client.getConnectorTopics(name)).data);
+    },
+  },
+  {
+    name: "validate_connector_config",
+    capability: "read",
+    config: {
+      title: "Validate connector config",
+      description:
+        "Dry-run a candidate connector config against Kafka Connect's own validators (required fields, types, " +
+        "and connector-specific custom checks) WITHOUT creating, starting, or persisting anything. Use this " +
+        "before create_connector or update_connector_config to catch mistakes early. Returns per-field errors " +
+        "and an error_count; secret-shaped values in the echoed config are redacted.",
+      inputSchema: {
+        config: z
+          .record(z.string(), z.any())
+          .describe(
+            "Candidate connector config map. Must include 'connector.class' (the connector plugin's fully-qualified " +
+              "class name, e.g. io.debezium.connector.postgresql.PostgresConnector). May include 'name' for the " +
+              "intended connector name, which is checked against the connector allowlist like any other tool.",
+          ),
+      },
+    },
+    handler: async (args, { client, policy }) => {
+      const config = (args.config as Record<string, unknown> | undefined) ?? {};
+      const name = typeof config.name === "string" ? (config.name as string) : undefined;
+      policy.guard({ tool: "validate_connector_config", capability: "read", connector: name });
+      const connectorClass = typeof config["connector.class"] === "string" ? (config["connector.class"] as string) : undefined;
+      if (!connectorClass) {
+        return {
+          content: [
+            { type: "text" as const, text: "config must include 'connector.class' (the fully-qualified connector plugin class name)." },
+          ],
+          isError: true,
+        };
+      }
+      const res = await client.validateConnectorConfig(connectorClass, config);
+      return jsonResult(redactValidationResult(res.data as Record<string, unknown>));
     },
   },
 ];
